@@ -1,0 +1,31 @@
+name: oss-check
+on: {push: {branches: ['ci/**']}}
+permissions: {contents: read}
+jobs:
+  t:
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04, windows-latest], py: ['3.11', '3.14']}}
+    runs-on: ${{ matrix.os }}
+    env: {UV_PYTHON: '${{ matrix.py }}'}
+    defaults: {run: {shell: 'bash {0}'}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --group dev
+      - name: before (new tests, old sources)
+        run: |
+          T=$(git diff --name-only HEAD~1 -- tests | grep 'test_.*py$')
+          for f in $(git diff --name-only HEAD~1 -- src); do echo "old $f"; git show HEAD~1:$f > $f; done
+          uv run pytest -q --no-cov $T 2>&1 | grep -E '^(FAILED|ERROR)|passed|failed'
+          git checkout -- src
+      - name: lint and types
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -e
+          uv run ruff check .
+          uv run mypy
+          uv run ruff format --check $(git diff --name-only --diff-filter=d HEAD~1 -- '*.py') || echo "FORMAT differs"
+      - name: after, full suite
+        run: |
+          uv run pytest -q --no-cov > after.log 2>&1; c=$?
+          tail -12 after.log; exit $c
